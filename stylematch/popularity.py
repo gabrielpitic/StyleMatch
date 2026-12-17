@@ -16,4 +16,4 @@ class Popularity:
         self.is_long_tail[order[: int((cum <= 0.8).sum()) + 1]] = False
 
     def scores(self):
-        return self.pop, lambda j: "Popular acum printre clienți"
+        return self.pop, lambda j: "Popular acum printre clienti"

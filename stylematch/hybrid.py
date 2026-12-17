@@ -8,7 +8,7 @@ from stylematch.data import Catalog, User
 from stylematch.ontology import Ontology
 from stylematch.popularity import Popularity
 
-SOURCES = {"pop": "Popularitate", "cf": "Filtrare colaborativă", "cb": "Conținut (TF-IDF)", "ont": "Ontologie"}
+SOURCES = {"pop": "Popularitate", "cf": "Filtrare colaborativa", "cb": "Continut (TF-IDF)", "ont": "Ontologie"}
 
 
 def weights_for(n_interactions: int) -> dict[str, float]:

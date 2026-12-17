@@ -4,8 +4,6 @@ numpy>=2.0
 scipy>=1.13
 scikit-learn>=1.5
 requests>=2.31
-pytest>=8.0
-# only needed to rebuild the dataset with scripts/clean_dataset.py
 kaggle>=1.6
 six
 pillow>=10.0

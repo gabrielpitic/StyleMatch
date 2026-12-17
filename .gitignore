@@ -1,12 +1,6 @@
-# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.pytest_cache/
 
-# Raw H&M data (downloaded once, never versioned)
 raw_data/
-
-# Secrets (not used by the app anymore, but never commit them)
-.env

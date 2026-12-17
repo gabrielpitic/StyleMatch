@@ -9,7 +9,7 @@ from stylematch.data import Catalog, User
 from stylematch.hybrid import Hybrid
 
 K = config.K
-METHODS = {"Popularitate": "pop", "Conținut (TF-IDF)": "cb", "Ontologie": "ont", "CF item-item": "cf",
+METHODS = {"Popularitate": "pop", "Continut (TF-IDF)": "cb", "Ontologie": "ont", "CF item-item": "cf",
            "Hibrid StyleMatch": None}
 
 
@@ -49,17 +49,17 @@ def main():
 
     lines = [
         "# Evaluare offline", "",
-        f"Train: primele 11 săptămâni · Test: ultima săptămână · {len(users)} clienți de test cu istoric "
-        f"în train · top-{K} · articolele deja cumpărate sunt excluse · fără context (vreme).", "",
-        "| Metodă | MAP@12 | Precision@12 | Recall@12 | Coverage | Long tail în top-12 |",
+        f"Train: primele 11 saptamani, Test: ultima saptamana, {len(users)} clienti de test cu istoric "
+        f"in train, top-{K}, articolele deja cumparate sunt excluse, fara context (vreme).", "",
+        "| Metoda | MAP@12 | Precision@12 | Recall@12 | Coverage | Long tail in top-12 |",
         "|---|---|---|---|---|---|", *rows, "",
-        "*Coverage* = câte articole distincte din catalog apar în recomandări; *long tail* = articolele din "
-        "afara capului care face 80% din vânzări.", "",
-        "**Interpretare.** În fashion, ce se vinde săptămâna aceasta e un semnal foarte puternic (concluzie "
-        "cunoscută și din competiția H&M), așa că popularitatea are un MAP@12 mare, dar recomandă aceleași "
-        "~30 de articole tuturor. Hibridul păstrează aproape aceeași acuratețe, dar personalizează: acoperă "
-        "o mare parte din catalog și include articole din coada lungă. Ponderile din `config.WEIGHT_REGIMES` "
-        "și decăderea popularității au fost calibrate cu acest script (pe aceeași săptămână de test).",
+        "*Coverage* = cate articole distincte din catalog apar in recomandari; *long tail* = articolele din "
+        "afara capului care face 80% din vanzari.", "",
+        "**Interpretare.** In fashion, ce se vinde saptamana aceasta e un semnal foarte puternic (concluzie "
+        "cunoscuta si din competitia H&M), asa ca popularitatea are un MAP@12 mare, dar recomanda aceleasi "
+        "~30 de articole tuturor. Hibridul pastreaza aproape aceeasi acuratete, dar personalizeaza: acopera "
+        "o mare parte din catalog si include articole din coada lunga. Ponderile din `config.WEIGHT_REGIMES` "
+        "si decaderea popularitatii au fost calibrate cu acest script (pe aceeasi saptamana de test).",
     ]
     config.REPORTS_DIR.mkdir(exist_ok=True)
     (config.REPORTS_DIR / "eval.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

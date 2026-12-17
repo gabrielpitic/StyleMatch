@@ -6,16 +6,16 @@ import pandas as pd
 import config
 
 GROUP_LABELS_RO = {
-    "Garment Upper body": "Parte superioară",
-    "Garment Lower body": "Parte inferioară",
-    "Garment Full body": "Ținută întreagă",
-    "Shoes": "Încălțăminte",
+    "Garment Upper body": "Parte superioara",
+    "Garment Lower body": "Parte inferioara",
+    "Garment Full body": "Tinuta intreaga",
+    "Shoes": "Incaltaminte",
     "Accessories": "Accesorii",
     "Underwear": "Lenjerie",
     "Swimwear": "Costume de baie",
-    "Socks & Tights": "Șosete și ciorapi",
+    "Socks & Tights": "Sosete si ciorapi",
     "Nightwear": "Pijamale",
-    "Bags": "Genți",
+    "Bags": "Genti",
 }
 
 

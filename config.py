@@ -22,9 +22,9 @@ CF_NEIGHBOURS = 50
 
 CITIES = {
     "Cluj-Napoca": (46.77, 23.59),
-    "București": (44.43, 26.10),
-    "Iași": (47.16, 27.59),
-    "Timișoara": (45.75, 21.23),
-    "Constanța": (44.18, 28.63),
-    "Brașov": (45.65, 25.61),
+    "Bucuresti": (44.43, 26.10),
+    "Iasi": (47.16, 27.59),
+    "Timisoara": (45.75, 21.23),
+    "Constanta": (44.18, 28.63),
+    "Brasov": (45.65, 25.61),
 }

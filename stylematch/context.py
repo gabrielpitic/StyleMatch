@@ -40,8 +40,8 @@ def live_weather(city: str) -> dict:
 
 def describe(weather: dict | None) -> str:
     if not weather:
-        return "fără context"
-    return f"{round(weather['temp']) + 0}°C{', ploaie' if weather['rain'] else ''} în {weather['city']}"
+        return "fara context"
+    return f"{round(weather['temp']) + 0} grade{', ploaie' if weather['rain'] else ''} in {weather['city']}"
 
 
 def multipliers(item_tags: list[set[str]], weather: dict | None) -> tuple[np.ndarray, str]:

@@ -1,4 +1,5 @@
 import argparse
+import io
 import sys
 from collections import deque
 from pathlib import Path
@@ -33,7 +34,6 @@ ARTICLE_COLS = [
     "section_name", "garment_group_name", "detail_desc",
 ]
 CATEGORY_COLS = [c for c in ARTICLE_COLS if c.endswith("_name") and c != "prod_name"]
-KAGGLE_COMPETITION = "h-and-m-personalized-fashion-recommendations"
 
 
 def load_articles() -> pd.DataFrame:
@@ -44,28 +44,23 @@ def load_articles() -> pd.DataFrame:
         df[col] = df[col].fillna("other").astype(str).str.strip()
         df.loc[df[col].str.lower().isin(["unknown", "undefined", "", "nan"]), col] = "other"
     df["detail_desc"] = df["detail_desc"].fillna("").astype(str).str.strip()
+    for col in ["prod_name", "detail_desc"] + CATEGORY_COLS:
+        df[col] = df[col].str.normalize("NFD").str.replace(r"[\u0300-\u036f]", "", regex=True)
     return df
 
 
-def scan_transactions(start: pd.Timestamp):
-    window, price_sum, price_cnt = [], {}, {}
-    reader = pd.read_csv(
-        config.RAW_DIR / "transactions_train.csv",
-        dtype={"customer_id": str, "article_id": str, "price": float, "sales_channel_id": "int8"},
-        chunksize=2_000_000,
-    )
-    for i, chunk in enumerate(reader):
+def load_transactions(start: pd.Timestamp):
+    window, price_sum, price_cnt = [], [], []
+    reader = pd.read_csv(config.RAW_DIR / "transactions_train.csv", chunksize=2_000_000,
+                         dtype={"customer_id": str, "article_id": str, "price": float, "sales_channel_id": "int8"})
+    for chunk in reader:
         chunk["article_id"] = chunk["article_id"].str.zfill(10)
-        agg = chunk.groupby("article_id")["price"].agg(["sum", "count"])
-        for aid, s, c in zip(agg.index, agg["sum"], agg["count"]):
-            price_sum[aid] = price_sum.get(aid, 0.0) + s
-            price_cnt[aid] = price_cnt.get(aid, 0) + c
+        price_sum.append(chunk.groupby("article_id")["price"].sum())
+        price_cnt.append(chunk.groupby("article_id")["price"].count())
         chunk["t_dat"] = pd.to_datetime(chunk["t_dat"])
         window.append(chunk[chunk["t_dat"] >= start])
-        print(f"  chunk {i + 1}: {len(chunk):,} rows scanned", flush=True)
-    tx = pd.concat(window, ignore_index=True)
-    prices = pd.Series({a: price_sum[a] / price_cnt[a] for a in price_sum}, name="price_mean")
-    return tx, prices
+    prices = pd.concat(price_sum).groupby(level=0).sum() / pd.concat(price_cnt).groupby(level=0).sum()
+    return pd.concat(window, ignore_index=True), prices
 
 
 def stratum_quotas(sizes: pd.Series, total: int) -> pd.Series:
@@ -103,44 +98,39 @@ def diverse_pick(pool: pd.DataFrame, n: int) -> list[str]:
             if q and len(picked) < n:
                 picked.append(q.popleft())
     if len(picked) < n:
-        extra = [a for a in full_pool["article_id"] if a not in set(picked)]
-        picked += extra[: n - len(picked)]
+        picked += [a for a in full_pool["article_id"] if a not in set(picked)][: n - len(picked)]
     return picked
 
 
-def select_articles(articles: pd.DataFrame, sales: pd.Series, rng: np.random.Generator):
-    apparel = articles[articles["product_group_name"].isin(APPAREL_GROUPS)].copy()
-    apparel = apparel[apparel["index_group_name"] != "other"]
+def select_articles(articles: pd.DataFrame, sales: pd.Series):
+    apparel = articles[articles["product_group_name"].isin(APPAREL_GROUPS)
+                       & (articles["index_group_name"] != "other")].copy()
     apparel["sales"] = apparel["article_id"].map(sales).fillna(0).astype(int)
 
     sold = apparel[apparel["sales"] >= MIN_WINDOW_SALES].sort_values("sales", ascending=False)
-    sizes = sold.groupby(["index_group_name", "product_group_name"]).size()
-    quotas = stratum_quotas(sizes, N_ARTICLES - N_NEW)
+    quotas = stratum_quotas(sold.groupby(["index_group_name", "product_group_name"]).size(), N_ARTICLES - N_NEW)
     picks = {}
     for (ig, pg), q in quotas.items():
         stratum = sold[(sold["index_group_name"] == ig) & (sold["product_group_name"] == pg)]
         picks[(ig, pg)] = diverse_pick(stratum, int(q))
 
-    desc = articles.set_index("article_id")["detail_desc"]
-    chosen_all = [a for p in picks.values() for a in p]
-    missing = 3 - int((desc.loc[chosen_all] == "").sum())
-    if missing > 0:
-        no_desc = sold[(sold["detail_desc"] == "") & ~sold["article_id"].isin(chosen_all)]
-        for _, row in no_desc.head(missing).iterrows():
-            key = (row["index_group_name"], row["product_group_name"])
-            if len(picks[key]) > MIN_PER_STRATUM:
-                picks[key][-1] = row["article_id"]
-            else:
-                picks[key].append(row["article_id"])
+    chosen = [a for p in picks.values() for a in p]
+    no_desc = sold[(sold["detail_desc"] == "") & ~sold["article_id"].isin(chosen)]
+    missing = max(0, 3 - int(sold.set_index("article_id").loc[chosen, "detail_desc"].eq("").sum()))
+    for _, row in no_desc.head(missing).iterrows():
+        key = (row["index_group_name"], row["product_group_name"])
+        if len(picks[key]) > MIN_PER_STRATUM:
+            picks[key][-1] = row["article_id"]
+        else:
+            picks[key].append(row["article_id"])
     chosen = list(dict.fromkeys(a for p in picks.values() for a in p))
     if len(chosen) < N_ARTICLES - N_NEW:
         extra = sold.loc[~sold["article_id"].isin(set(chosen)), "article_id"]
         chosen += extra.head(N_ARTICLES - N_NEW - len(chosen)).tolist()
 
-    chosen_types = set(articles.set_index("article_id").loc[chosen, "product_type_name"])
+    chosen_types = set(sold.set_index("article_id").loc[chosen, "product_type_name"])
     new_pool = apparel[(apparel["sales"] == 0) & (apparel["detail_desc"] != "")
-                       & apparel["product_type_name"].isin(chosen_types)]
-    new_pool = new_pool.sample(frac=1.0, random_state=SEED)
+                       & apparel["product_type_name"].isin(chosen_types)].sample(frac=1.0, random_state=SEED)
     per_group = deque(new_pool.groupby("product_group_name")["article_id"].apply(deque).tolist())
     new_ids = []
     while len(new_ids) < N_NEW and per_group:
@@ -148,7 +138,7 @@ def select_articles(articles: pd.DataFrame, sales: pd.Series, rng: np.random.Gen
         if q:
             new_ids.append(q.popleft())
             per_group.append(q)
-    return list(dict.fromkeys(chosen)), new_ids
+    return chosen, new_ids
 
 
 def age_bucket(age) -> str:
@@ -165,183 +155,57 @@ def select_customers(tx: pd.DataFrame, rng: np.random.Generator) -> list[str]:
     eligible = counts[counts >= MIN_CUSTOMER_PURCHASES]
     loyal = eligible.sort_values(ascending=False).head(N_LOYAL).index.tolist()
     rest = eligible.drop(loyal).index.to_numpy()
-    n_rest = min(len(rest), N_CUSTOMERS - N_SPARSE - len(loyal))
-    sampled = rng.choice(rest, size=n_rest, replace=False).tolist()
+    sampled = rng.choice(rest, size=min(len(rest), N_CUSTOMERS - N_SPARSE - len(loyal)), replace=False).tolist()
     sparse_pool = counts[counts <= 2].index.to_numpy()
     sparse = rng.choice(sparse_pool, size=min(N_SPARSE, len(sparse_pool)), replace=False).tolist()
     return loyal + sampled + sparse
 
 
-def md_table(df: pd.DataFrame) -> str:
-    header = "| " + " | ".join([df.index.name or ""] + [str(c) for c in df.columns]) + " |"
-    sep = "|" + "---|" * (len(df.columns) + 1)
-    rows = ["| " + " | ".join([str(i)] + [str(v) for v in r]) + " |" for i, r in zip(df.index, df.values)]
-    return "\n".join([header, sep] + rows)
-
-
-def write_report(arts: pd.DataFrame, custs: pd.DataFrame, tx: pd.DataFrame, path: Path):
-    n_u, n_i = tx["customer_id"].nunique(), arts.shape[0]
-    pairs = tx[["customer_id", "article_id"]].drop_duplicates().shape[0]
-    sparsity = 1 - pairs / (n_u * n_i)
-    pop = arts.sort_values("pop_count", ascending=False)["pop_count"]
-    cum = pop.cumsum() / pop.sum()
-    head_n = int((cum <= 0.8).sum()) + 1
-    single_buyer = tx.groupby("article_id")["customer_id"].nunique()
-    per_cust = tx.groupby("customer_id").size()
-
-    lines = [
-        "# Raport de curățare – subset H&M pentru StyleMatch", "",
-        "Generat de `scripts/clean_dataset.py` (seed=42) din "
-        f"[H&M Personalized Fashion Recommendations](https://www.kaggle.com/competitions/{KAGGLE_COMPETITION}).", "",
-        "## Dimensiuni", "",
-        "| Element | Valoare |", "|---|---|",
-        f"| Articole | {n_i} (din care noi, fără tranzacții: {int(arts['is_new'].sum())}) |",
-        f"| Clienți | {len(custs)} |",
-        f"| Tranzacții | {len(tx)} (train: {(tx['split'] == 'train').sum()}, test: {(tx['split'] == 'test').sum()}) |",
-        f"| Interval | {tx['t_dat'].min().date()} → {tx['t_dat'].max().date()} (test: ultimele {TEST_DAYS} zile) |",
-        f"| Sparsity matrice user×item | {sparsity:.4%} |",
-        f"| Long tail | {head_n} articole ({head_n / n_i:.1%}) aduc 80% din vânzări |", "",
-        "## Acoperire pe straturi (departament × grupă de produs)", "",
-        md_table(arts.pivot_table(index="product_group_name", columns="index_group_name",
-                                  values="article_id", aggfunc="count", fill_value=0)), "",
-        f"Tipuri de produs distincte: **{arts['product_type_name'].nunique()}**, "
-        f"culori distincte: **{arts['colour_group_name'].nunique()}**, "
-        f"secțiuni distincte: **{arts['section_name'].nunique()}**.", "",
-        "## Pași de curățare", "",
-        "- `article_id` completat cu zerouri până la 10 caractere; duplicatele eliminate.",
-        "- Valorile `Unknown`/`undefined`/lipsă din categorii au devenit `other`; `detail_desc` lipsă → șir gol.",
-        "- Păstrate doar grupele de îmbrăcăminte (fără cosmetice, mobilă, papetărie etc.).",
-        f"- Tranzacții: ultimele {WINDOW_WEEKS} săptămâni, duplicate exacte eliminate, prețuri ≤ 0 eliminate.",
-        f"- Clienți: ≥{MIN_CUSTOMER_PURCHASES} achiziții în subset (top {N_LOYAL} cei mai fideli + eșantion aleator), "
-        f"plus {N_SPARSE} clienți cu 1–2 achiziții păstrați intenționat drept caz particular.",
-        "- Vârstă lipsă → `age_bucket = unknown`; `club_member_status`/`fashion_news_frequency` lipsă → `NONE`.",
-        "- `price_tier` = tertilele prețului mediu (prețurile H&M sunt normalizate, nu în lei).", "",
-        "## Cazuri particulare", "",
-        f"- Articole fără descriere: {', '.join(arts.loc[arts['detail_desc'] == '', 'article_id'].head(5)) or '—'}",
-        f"- Articole cumpărate de un singur client: {int((single_buyer == 1).sum())} "
-        f"(ex. {', '.join(single_buyer[single_buyer == 1].index[:3])})",
-        f"- Clienți cu o singură achiziție în train: {int((tx[tx['split'] == 'train'].groupby('customer_id').size() == 1).sum())}",
-        f"- Clienți fără vârstă: {int((custs['age_bucket'] == 'unknown').sum())}",
-        f"- Cel mai fidel client: `{per_cust.idxmax()}` ({per_cust.max()} achiziții)",
-        f"- Articole fără nicio tranzacție (noi + long tail extrem): {int((arts['pop_count'] == 0).sum())}",
-    ]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def save_thumbnail(data: bytes, out: Path):
-    import io
-
-    from PIL import Image
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    img.thumbnail((256, 384))
-    img.save(out, "JPEG", quality=82, optimize=True)
-
-
-def images_from_zip(article_ids: list[str], zip_path: Path):
-    import zipfile
-    config.IMG_DIR.mkdir(parents=True, exist_ok=True)
-    ok = 0
-    with zipfile.ZipFile(zip_path) as zf:
-        names = set(zf.namelist())
-        for aid in article_ids:
-            out = config.IMG_DIR / f"{aid}.jpg"
-            member = f"images/{aid[:3]}/{aid}.jpg"
-            if out.exists():
-                ok += 1
-            elif member in names:
-                save_thumbnail(zf.read(member), out)
-                ok += 1
-    print(f"Images: {ok}/{len(article_ids)} available in {config.IMG_DIR} (others have no image in H&M)")
-
-
 def download_images(article_ids: list[str]):
-    import threading
-    import time
-    import zipfile
-    from concurrent.futures import ThreadPoolExecutor
-
     from kaggle.api.kaggle_api_extended import KaggleApi
+    from PIL import Image
 
-    local = threading.local()
-
-    def get_api() -> KaggleApi:
-        if not hasattr(local, "api"):
-            local.api = KaggleApi()
-            local.api.authenticate()
-        return local.api
-
+    api = KaggleApi()
+    api.authenticate()
     tmp = config.RAW_DIR / "images"
-    tmp.mkdir(parents=True, exist_ok=True)
     config.IMG_DIR.mkdir(parents=True, exist_ok=True)
-
-    def fetch(aid: str) -> bool:
+    for aid in article_ids:
         out = config.IMG_DIR / f"{aid}.jpg"
-        if out.exists():
-            return True
         remote = f"images/{aid[:3]}/{aid}.jpg"
-        for attempt in range(5):
-            try:
-                get_api().competition_download_file(KAGGLE_COMPETITION, remote, path=str(tmp), quiet=True)
-                break
-            except Exception as e:
-                if "404" in str(e):
-                    return False
-                time.sleep(2 ** attempt)
-        else:
-            return False
-        candidates = [tmp / remote, tmp / f"{aid}.jpg"]
-        for z in [tmp / f"{remote}.zip", tmp / f"{aid}.jpg.zip"]:
-            if z.exists():
-                with zipfile.ZipFile(z) as zf:
-                    candidates[0].parent.mkdir(parents=True, exist_ok=True)
-                    candidates[0].write_bytes(zf.read(zf.namelist()[0]))
-        raw = next((c for c in candidates if c.exists()), None)
-        if raw is None:
-            return False
-        save_thumbnail(raw.read_bytes(), out)
-        return True
-
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        ok = list(ex.map(fetch, article_ids))
-    print(f"Images: {sum(ok)}/{len(ok)} available in {config.IMG_DIR}")
+        if out.exists():
+            continue
+        try:
+            api.competition_download_file("h-and-m-personalized-fashion-recommendations", remote,
+                                          path=str(tmp), quiet=True)
+        except Exception:
+            continue
+        raw = next((p for p in [tmp / remote, tmp / f"{aid}.jpg"] if p.exists()), None)
+        if raw:
+            img = Image.open(io.BytesIO(raw.read_bytes())).convert("RGB")
+            img.thumbnail((256, 384))
+            img.save(out, "JPEG", quality=82, optimize=True)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--images", action="store_true", help="also download and resize article images")
-    parser.add_argument("--images-only", action="store_true", help="only (re)download images for data/articles.csv")
-    parser.add_argument("--images-zip", type=Path, help="extract images from the full Kaggle archive instead "
-                        "(the per-file API returns 404 for part of the images)")
+    parser.add_argument("--images", action="store_true")
     args = parser.parse_args()
 
-    if args.images_only or args.images_zip:
-        ids = pd.read_csv(config.DATA_DIR / "articles.csv", dtype={"article_id": str})["article_id"].tolist()
-        images_from_zip(ids, args.images_zip) if args.images_zip else download_images(ids)
-        return
-
     rng = np.random.default_rng(SEED)
-    print("Loading articles ...")
     articles = load_articles()
-    end = pd.Timestamp("2020-09-22")
-    start = end - pd.Timedelta(weeks=WINDOW_WEEKS) + pd.Timedelta(days=1)
-    print(f"Scanning transactions (window {start.date()} → {end.date()}) ...")
-    tx, prices = scan_transactions(start)
-    sales = tx.groupby("article_id").size()
+    start = pd.Timestamp("2020-09-22") - pd.Timedelta(weeks=WINDOW_WEEKS) + pd.Timedelta(days=1)
+    tx, prices = load_transactions(start)
 
-    print("Selecting articles (stratified) ...")
-    sold_ids, new_ids = select_articles(articles, sales, rng)
-    keep = set(sold_ids) | set(new_ids)
+    sold_ids, new_ids = select_articles(articles, tx.groupby("article_id").size())
 
-    tx = tx[tx["article_id"].isin(set(sold_ids))]
-    tx = tx[tx["price"] > 0].drop_duplicates()
-    print("Selecting customers ...")
+    tx = tx[tx["article_id"].isin(set(sold_ids)) & (tx["price"] > 0)].drop_duplicates()
     cust_ids = select_customers(tx, rng)
     tx = tx[tx["customer_id"].isin(set(cust_ids))].copy()
     test_start = tx["t_dat"].max() - pd.Timedelta(days=TEST_DAYS - 1)
     tx["split"] = np.where(tx["t_dat"] >= test_start, "test", "train")
     tx = tx.sort_values(["t_dat", "customer_id"])[["t_dat", "customer_id", "article_id", "price", "sales_channel_id", "split"]]
 
-    arts = articles[articles["article_id"].isin(keep)].copy()
+    arts = articles[articles["article_id"].isin(set(sold_ids) | set(new_ids))].copy()
     arts["is_new"] = arts["article_id"].isin(set(new_ids)).astype(int)
     arts["price_mean"] = arts["article_id"].map(prices)
     type_median = arts.groupby("product_type_name")["price_mean"].transform("median")
@@ -361,8 +225,7 @@ def main():
     arts.to_csv(config.DATA_DIR / "articles.csv", index=False)
     custs.to_csv(config.DATA_DIR / "customers.csv", index=False)
     tx.assign(t_dat=tx["t_dat"].dt.date).to_csv(config.DATA_DIR / "transactions.csv", index=False)
-    write_report(arts, custs, tx, config.DATA_DIR / "cleaning_report.md")
-    print(f"Done: {len(arts)} articles, {len(custs)} customers, {len(tx)} transactions → {config.DATA_DIR}")
+    print(f"{len(arts)} articles, {len(custs)} customers, {len(tx)} transactions -> {config.DATA_DIR}")
 
     if args.images:
         download_images(arts["article_id"].tolist())

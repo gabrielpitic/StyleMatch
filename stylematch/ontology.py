@@ -27,7 +27,7 @@ class Ontology:
 
         def explain(j: int) -> str:
             if t[j] >= g[j]:
-                return f"Te interesează „{self.item_type[j]}”"
-            return f"Ți-au plăcut articole din „{GROUP_LABELS_RO.get(self.item_group[j], self.item_group[j])}”"
+                return f"Te intereseaza '{self.item_type[j]}'"
+            return f"Ti-au placut articole din '{GROUP_LABELS_RO.get(self.item_group[j], self.item_group[j])}'"
 
         return t + g, explain

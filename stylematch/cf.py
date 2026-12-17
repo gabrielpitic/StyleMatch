@@ -35,7 +35,7 @@ class ItemCF:
 
         def explain(j: int) -> str:
             name = self.catalog.articles.iloc[source[j]]["prod_name"]
-            return f"Cine a cumpărat „{name}” a cumpărat și asta"
+            return f"Cine a cumparat '{name}' a cumparat si asta"
 
         return s, explain
 

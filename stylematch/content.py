@@ -13,10 +13,14 @@ ATTRIBUTES = {"type": "product_type_name", "group": "product_group_name", "colou
               "dept": "index_group_name", "section": "section_name", "garment": "garment_group_name"}
 
 DEPARTMENTS = ["Ladieswear", "Menswear", "Divided", "Sport", "Baby/Children"]
-STYLES = {"Casual": "casual jersey basic denim relaxed cotton",
-          "Office": "tailoring smart shirt blazer trousers dressed",
-          "Sport": "sport training running gym",
-          "Elegant": "dress party satin lace evening dressed"}
+STYLES = {"Casual": [("garment", "Jersey Basic"), ("garment", "Jersey Fancy"), ("garment", "Trousers Denim"),
+                     ("type", "T-shirt"), ("type", "Hoodie")],
+          "Office": [("type", "Blazer"), ("type", "Shirt"), ("garment", "Shirts"), ("garment", "Dressed"),
+                     ("section", "Men Suits & Tailoring"), ("section", "Womens Tailoring")],
+          "Sport": [("dept", "Sport"), ("section", "Ladies H&M Sport"), ("section", "Men H&M Sport"),
+                    ("type", "Leggings/Tights")],
+          "Elegant": [("type", "Dress"), ("type", "Blazer"), ("garment", "Dressed"), ("garment", "Dresses Ladies"),
+                      ("graphic", "Lace")]}
 COLOURS = ["Black", "White", "Grey", "Beige", "Blue", "Dark Blue", "Red", "Pink", "Green", "Brown", "Yellow"]
 
 
@@ -26,7 +30,7 @@ def token(prefix: str, value: str) -> str:
 
 def questionnaire_text(q: dict) -> str:
     parts = [token("dept", q["dept"])] if q.get("dept") else []
-    parts += [STYLES[s] for s in q.get("styles", [])]
+    parts += [token(p, v) for s in q.get("styles", []) for p, v in STYLES[s]]
     parts += [token(p, c) for c in q.get("colours", []) for p in ("colour", "master")]
     parts += [token("group", g) for g in q.get("groups", [])]
     return " ".join(parts)
@@ -72,7 +76,7 @@ class ContentModel:
         def explain(j: int) -> str:
             shared = prof.multiply(self.X[j]).toarray().ravel() * self.is_attr
             labels = [self.label[self.vocab[t]] for t in np.argsort(-shared)[:6] if shared[t] > 0]
-            return "Seamănă cu ce îți place: " + ", ".join(list(dict.fromkeys(labels))[:2])
+            return "Seamana cu ce iti place: " + ", ".join(list(dict.fromkeys(labels))[:2])
 
         return s, explain
 
